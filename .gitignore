@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+results.db
+smoke_results.db
+output/
+.pytest_cache/

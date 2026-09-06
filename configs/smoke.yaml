@@ -1,0 +1,24 @@
+# Miniature end-to-end run: proves the harness, settles nothing scientific.
+protocol:
+  n_series: 12
+  k_neighbours: 3
+  rho: 0.6
+  q: 1.0
+  kappas: [0.0, 0.3]
+  sigmas: [1.0]
+  panel_seeds: [1]
+  burn_in: 100
+  train_steps: 400
+  val_steps: 80
+  test_steps: 150
+  window: 20
+  d_model: 32
+  num_heads: 4
+training:
+  learning_rate: 0.001
+  max_epochs: 30
+  patience: 8
+  chunk: 100
+  grad_clip: 1.0
+output:
+  results_db: smoke_results.db
