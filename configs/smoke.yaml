@@ -22,3 +22,9 @@ training:
   grad_clip: 1.0
 output:
   results_db: smoke_results.db
+attention_dump:
+  enabled: true
+  model_ids: ["M5", "M6"]
+  panel_seeds: [1]
+  stride: 10
+  dir: "output_smoke/attention"

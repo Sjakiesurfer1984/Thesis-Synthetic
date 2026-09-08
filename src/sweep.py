@@ -103,9 +103,20 @@ def run(config: dict[str, Any], skip_tests: bool = False) -> None:
         store.record_oracle(seed, kappa, sigma, mse_obs, mse_state,
                             theoretical_floor(panel))
 
+        dump_cfg = config.get("attention_dump", {})
         for model_id in MODEL_GRID:
             if store.has_fit(seed, kappa, sigma, model_id):
                 continue
+            # Attention frames for the interactive viewer: latent models
+            # only, and only the configured seeds. Pure observation during
+            # the scoring pass; results are untouched either way.
+            dump_path = None
+            if (dump_cfg.get("enabled") and model_id in
+                    dump_cfg.get("model_ids", []) and seed in
+                    dump_cfg.get("panel_seeds", [])):
+                from pathlib import Path as _P
+                dump_path = (_P(dump_cfg.get("dir", "output/attention")) /
+                             f"attn_k{kappa}_s{sigma}_seed{seed}_{model_id}.npz")
             model = build_model(
                 model_id, num_series=proto["n_series"],
                 abar=torch.from_numpy(panel.abar).to(torch.float32),
@@ -117,7 +128,9 @@ def run(config: dict[str, Any], skip_tests: bool = False) -> None:
                          max_epochs=train_cfg["max_epochs"],
                          patience=train_cfg["patience"],
                          chunk=train_cfg["chunk"],
-                         grad_clip=train_cfg["grad_clip"])
+                         grad_clip=train_cfg["grad_clip"],
+                         attention_dump=dump_path,
+                         attention_stride=dump_cfg.get("stride", 20))
             store.record_fit(FitRow(
                 run_id=run_id, git_commit=commit, panel_seed=seed,
                 kappa=kappa, sigma=sigma, model_id=model_id,

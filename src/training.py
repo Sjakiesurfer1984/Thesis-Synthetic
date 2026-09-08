@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import torch
+from pathlib import Path
 
 from src.generator import Panel
 from src.model import Forecaster
@@ -64,18 +65,26 @@ def _windows(y: torch.Tensor, window: int) -> torch.Tensor:
     return y[idx].permute(0, 2, 1).contiguous()
 
 
-def _sequence_pass(model: Forecaster, wins: torch.Tensor,
-                   collect_alpha: bool = False) -> tuple[torch.Tensor, torch.Tensor | None]:
+def _sequence_pass(
+    model: Forecaster, wins: torch.Tensor, collect_alpha: bool = False,
+    frame_stride: int = 0,
+) -> tuple[torch.Tensor, torch.Tensor | None, list[tuple[int, np.ndarray]]]:
     """Run the whole sequence without gradients; return all forecasts.
 
     Used for validation and test scoring. The memory is reset first and then
     warmed by the full prefix, so test-segment forecasts condition on the
     entire history, exactly as a deployed forecaster would.
+
+    ``frame_stride`` > 0 additionally captures the head-averaged (N, N)
+    attention matrix every that-many steps, for the interactive viewer.
+    Pure observation: the weights are fixed by this point and the captured
+    tensors are detached copies, so dumping cannot move a result.
     """
     model.eval()
     model.reset_state()
     preds = []
     alpha_sum: torch.Tensor | None = None
+    frames: list[tuple[int, np.ndarray]] = []
     with torch.no_grad():
         for t in range(wins.shape[0]):
             preds.append(model.step(wins[t], float(t)))
@@ -84,7 +93,11 @@ def _sequence_pass(model: Forecaster, wins: torch.Tensor,
                 if alpha is not None:
                     alpha_sum = alpha.sum(dim=0) if alpha_sum is None \
                         else alpha_sum + alpha.sum(dim=0)
-    return torch.stack(preds), alpha_sum
+                    if frame_stride and t % frame_stride == 0:
+                        frames.append(
+                            (t, alpha.mean(dim=0).cpu().numpy()
+                             .astype(np.float16)))
+    return torch.stack(preds), alpha_sum, frames
 
 
 def attention_auc(alpha_mean: torch.Tensor, adjacency: np.ndarray) -> float:
@@ -117,6 +130,8 @@ def fit(
     patience: int = 20,
     chunk: int = 100,
     grad_clip: float = 1.0,
+    attention_dump: Path | None = None,
+    attention_stride: int = 20,
 ) -> FitResult:
     """Train with early stopping on validation MSE; score the test segment."""
     started = time.perf_counter()
@@ -147,7 +162,7 @@ def fit(
             optimiser.step()
             model.detach_state()                     # TBPTT boundary
 
-        preds, _ = _sequence_pass(model, wins)
+        preds, _, _ = _sequence_pass(model, wins)
         val_mse = float(((preds[train_end:val_end] -
                           targets[train_end:val_end]) ** 2).mean())
         if val_mse < best_val - 1e-9:
@@ -162,7 +177,9 @@ def fit(
     if best_state is not None:
         model.load_state_dict(best_state)
 
-    preds, alpha_sum = _sequence_pass(model, wins, collect_alpha=True)
+    preds, alpha_sum, frames = _sequence_pass(
+        model, wins, collect_alpha=True,
+        frame_stride=attention_stride if attention_dump else 0)
     test_slice = slice(val_end, total)
     test_mse_obs = float(((preds[test_slice] - targets[test_slice]) ** 2).mean())
     test_mse_state = float(((preds[test_slice] - state_targets[test_slice]) ** 2).mean())
@@ -170,6 +187,17 @@ def fit(
     auc: float | None = None
     if alpha_sum is not None:
         auc = attention_auc(alpha_sum / total, panel.adjacency)
+    if attention_dump is not None and frames:
+        # One compressed file per fit: the viewer's raw material. Steps are
+        # window-row indices; the matching observation time is t + window.
+        attention_dump.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            attention_dump,
+            steps=np.array([t for t, _ in frames], dtype=np.int32),
+            frames=np.stack([f for _, f in frames]),
+            adjacency=panel.adjacency.astype(np.uint8),
+            kappa=panel.kappa, sigma=panel.sigma, seed=panel.seed,
+            window=model.window, val_end=split.val_end)
 
     return FitResult(
         val_mse=best_val, test_mse_obs=test_mse_obs,

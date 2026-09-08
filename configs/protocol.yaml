@@ -24,3 +24,12 @@ training:
   grad_clip: 1.0
 output:
   results_db: results.db
+# Attention frames for the interactive latent-graph viewer. Captured during
+# the post-training scoring pass of the named latent models; observation
+# only, no effect on any recorded number.
+attention_dump:
+  enabled: true
+  model_ids: ["M6"]
+  panel_seeds: [1]
+  stride: 20
+  dir: "output/attention"
